@@ -199,7 +199,7 @@ def main() -> int:
 
             assert window.tab_widget.count() == 5, "Expected 5 main tabs"
             assert window.table.columnCount() == len(DEFAULT_COLUMNS), "Unexpected lead columns count"
-            assert len(window.preset_buttons) == 11, "Expected 11 industry vertical presets"
+            assert window.combo_industry_vertical.count() == 12, "Expected Custom + 11 industry verticals"
             logger.info("Self-test passed cleanly.")
             QTimer.singleShot(250, app.quit)
             rc = app.exec()

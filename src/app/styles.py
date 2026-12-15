@@ -424,55 +424,6 @@ QPushButton#ClearBtn:hover {{
     color: #ffffff;
 }}
 
-/* Category Filter Pills */
-QPushButton#CategoryTabBtn {{
-    background-color: #161822;
-    color: #94a3b8;
-    border: 1px solid #2b3044;
-    border-radius: 14px;
-    padding: 5px 14px;
-    font-weight: 600;
-    font-size: 12px;
-    min-height: 20px;
-}}
-
-QPushButton#CategoryTabBtn:hover {{
-    background-color: #212536;
-    color: #f1f5f9;
-    border-color: #4f46e5;
-}}
-
-QPushButton#CategoryTabBtn:checked {{
-    background-color: #4f46e5;
-    color: #ffffff;
-    border: 1px solid #818cf8;
-}}
-
-/* Multi-Select 1-Click Vertical Preset Cards */
-QPushButton#VerticalPresetCard {{
-    background-color: #141827;
-    color: #e2e8f0;
-    border: 1.5px solid #2e3450;
-    border-radius: 8px;
-    padding: 8px 12px;
-    text-align: left;
-    font-weight: 600;
-    font-size: 12px;
-    min-height: 44px;
-}}
-
-QPushButton#VerticalPresetCard:hover {{
-    background-color: #1d2238;
-    border-color: #818cf8;
-    color: #ffffff;
-}}
-
-QPushButton#VerticalPresetCard:checked {{
-    background-color: #262262;
-    border: 2px solid #38bdf8;
-    color: #ffffff;
-}}
-
 /* Query Expansion Preview Banner */
 QLabel#ExpansionPreview {{
     background-color: #0e1322;

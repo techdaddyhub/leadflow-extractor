@@ -31,17 +31,25 @@ def test_ui():
     assert window.tab_widget.count() == 5
     assert window.table.columnCount() == len(DEFAULT_COLUMNS)
     assert window.table.rowCount() == 0
-    assert len(window.preset_buttons) == 11, f"Expected 11 vertical presets, found {len(window.preset_buttons)}"
+    assert window.combo_industry_vertical.count() == 12, (
+        f"Expected Custom + 11 industry verticals, found {window.combo_industry_vertical.count()}"
+    )
 
-    print("--> Testing 11-vertical multi-select presets & search mode controls...")
-    # Shipping & Logistics is pre-selected; add Wine Distributor & Crypto
-    window._toggle_preset("wine_distributor", True)
-    window._toggle_preset("crypto", True)
-    assert len(window.selected_preset_ids) == 3
-    kw_text = window.edit_keywords.toPlainText()
-    assert "freight forwarding" in kw_text.lower()
-    assert "wine distributor" in kw_text.lower()
-    assert "web3" in kw_text.lower()
+    print("--> Testing 11-vertical dropdown selection & search mode controls...")
+    # Index 1 is Shipping & Logistics by default
+    assert window.combo_industry_vertical.currentData() == "shipping_logistics"
+    assert "freight forwarding" in window.edit_keywords.toPlainText().lower()
+
+    # Select Wine Distributor (index 5) and Crypto (index 11) via dropdown
+    wine_idx = window.combo_industry_vertical.findData("wine_distributor")
+    assert wine_idx > 0
+    window.combo_industry_vertical.setCurrentIndex(wine_idx)
+    assert "wine distributor" in window.edit_keywords.toPlainText().lower()
+
+    crypto_idx = window.combo_industry_vertical.findData("crypto")
+    assert crypto_idx > 0
+    window.combo_industry_vertical.setCurrentIndex(crypto_idx)
+    assert "web3" in window.edit_keywords.toPlainText().lower()
 
     # Combine with City, Country TLD, and Corporate Only filter
     window.edit_city.setText("London")
@@ -50,8 +58,8 @@ def test_ui():
     assert cfg.target_city == "London"
     assert cfg.search_mode == SearchMode.DEEP_BOOLEAN
     assert cfg.email_type_filter == EmailTypeFilter.CORPORATE_ONLY
-    assert len(cfg.selected_presets) == 3
-    print("    Multi-select presets and targeting filters compiled cleanly.")
+    assert cfg.selected_presets == ["crypto"]
+    print("    Industry vertical dropdown and targeting filters compiled cleanly.")
 
     print("--> Simulating receiving Tier 1 and Tier 3 leads...")
     lead_tier1 = {
@@ -129,7 +137,7 @@ def test_ui():
     qss = get_dark_theme_qss()
     assert get_resource_path("assets", "icon.ico").exists()
     assert 'image: url("' in qss
-    assert "VerticalPresetCard" in qss
+    assert "ExpansionPreview" in qss
     print("    Resource paths and QSS styles verified cleanly.")
 
     # Schedule clean exit

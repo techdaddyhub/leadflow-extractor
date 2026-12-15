@@ -49,9 +49,9 @@ from PyQt6.QtWidgets import (
 from ..core.exporter import LeadExporter
 from ..core.presets import (
     INDUSTRY_PRESETS,
-    PRESET_CATEGORIES,
     QueryExpansionEngine,
     compose_preset_selection,
+    get_preset,
 )
 from ..utils.config import (
     AppConfig,
@@ -82,9 +82,6 @@ class MainWindow(QMainWindow):
         self.worker: Optional[CrawlWorker] = None
         self.leads_data: List[Dict[str, Any]] = []
         self.selected_preset_ids: List[str] = []
-        self.preset_buttons: Dict[str, QPushButton] = {}
-        self.category_buttons: Dict[str, QPushButton] = {}
-        self._active_preset_category: str = "All Verticals"
 
         # Load Icon if present
         icon_path = get_resource_path("assets", "icon.ico")
@@ -265,7 +262,7 @@ class MainWindow(QMainWindow):
         # Mode Selection
         mode_box = QGroupBox("Target Input Mode")
         mode_layout = QHBoxLayout(mode_box)
-        self.radio_search = QRadioButton("Keyword & Query Search Engine Discovery (11 B2B Presets)")
+        self.radio_search = QRadioButton("Keyword & Query Search Engine Discovery")
         self.radio_domain = QRadioButton("Domain / Website Deep Crawl")
         self.radio_bulk = QRadioButton("Bulk Domain List (File / Text)")
         self.radio_search.setChecked(True)
@@ -371,156 +368,131 @@ class MainWindow(QMainWindow):
 
         v_dom.addLayout(dom_options)
 
-        # --- Sub-panel 2: Upgraded Keyword Search Engine & 11-Vertical Preset Library ---
+        # --- Sub-panel 2: Upgraded Keyword Search Engine with Industry Vertical Dropdown ---
         self.panel_search = QWidget()
         v_search_root = QVBoxLayout(self.panel_search)
         v_search_root.setContentsMargins(6, 6, 6, 6)
         v_search_root.setSpacing(12)
 
-        # Header + Search Mode + Email Type bar
-        header_row = QHBoxLayout()
-        header_row.setSpacing(10)
-        lbl_s_title = QLabel("🔍 B2B KEYWORD SEARCH ENGINE & 11-VERTICAL 1-CLICK PRESETS")
+        lbl_s_title = QLabel("🔍 KEYWORD & QUERY SEARCH ENGINE DISCOVERY:")
         lbl_s_title.setObjectName("TargetSectionHeader")
-        header_row.addWidget(lbl_s_title)
-        header_row.addStretch()
-
-        self.lbl_preset_selection = QLabel("0 presets selected (click cards to multi-select)")
-        self.lbl_preset_selection.setStyleSheet("color: #38bdf8; font-weight: 600; font-size: 12px;")
-        header_row.addWidget(self.lbl_preset_selection)
-        v_search_root.addLayout(header_row)
-
-        # Preset Category Tabs + Preset Search + Clear
-        cat_toolbar = QHBoxLayout()
-        cat_toolbar.setSpacing(8)
-        for cat in PRESET_CATEGORIES:
-            btn_cat = QPushButton(cat)
-            btn_cat.setObjectName("CategoryTabBtn")
-            btn_cat.setCheckable(True)
-            btn_cat.setChecked(cat == "All Verticals")
-            btn_cat.clicked.connect(lambda checked, c=cat: self._select_preset_category(c))
-            self.category_buttons[cat] = btn_cat
-            cat_toolbar.addWidget(btn_cat)
-
-        cat_toolbar.addStretch()
-
-        self.edit_preset_search = QLineEdit()
-        self.edit_preset_search.setPlaceholderText("Filter 11 verticals...")
-        self.edit_preset_search.setMaximumWidth(210)
-        self.edit_preset_search.setMinimumHeight(30)
-        self.edit_preset_search.textChanged.connect(self._filter_preset_cards)
-        cat_toolbar.addWidget(self.edit_preset_search)
-
-        btn_clear_presets = QPushButton("Clear Selection")
-        btn_clear_presets.setObjectName("ClearBtn")
-        btn_clear_presets.clicked.connect(self._clear_preset_selection)
-        cat_toolbar.addWidget(btn_clear_presets)
-        v_search_root.addLayout(cat_toolbar)
-
-        # 11-Vertical Multi-Select Preset Grid
-        self.preset_grid_widget = QWidget()
-        self.preset_grid_layout = QGridLayout(self.preset_grid_widget)
-        self.preset_grid_layout.setContentsMargins(0, 2, 0, 2)
-        self.preset_grid_layout.setSpacing(8)
-
-        for idx, preset in enumerate(INDUSTRY_PRESETS):
-            btn = QPushButton(f"{preset.icon}  {preset.name}\n     {preset.yield_badge}")
-            btn.setObjectName("VerticalPresetCard")
-            btn.setCheckable(True)
-            btn.setToolTip(
-                f"{preset.name} ({preset.category})\n"
-                f"Sub-niches: {preset.description}\n"
-                f"Target roles: {', '.join(preset.role_keywords[:6])}\n"
-                f"Footprints: {', '.join(preset.domain_footprints[:4])}"
-            )
-            btn.clicked.connect(lambda checked, pid=preset.id: self._on_preset_card_toggled(pid, checked))
-            self.preset_buttons[preset.id] = btn
-            self.preset_grid_layout.addWidget(btn, idx // 3, idx % 3)
-
-        v_search_root.addWidget(self.preset_grid_widget)
+        v_search_root.addWidget(lbl_s_title)
 
         # Search Matrix & Targeting Grid
         v_search = QGridLayout()
         v_search.setVerticalSpacing(10)
         v_search.setHorizontalSpacing(14)
 
+        # Row 0: Industry Vertical Dropdown (11 Core B2B Verticals)
+        lbl_vertical = QLabel("Industry Vertical:")
+        lbl_vertical.setStyleSheet("font-weight: 600; color: #cbd5e1;")
+        v_search.addWidget(lbl_vertical, 0, 0)
+
+        self.combo_industry_vertical = QComboBox()
+        self.combo_industry_vertical.setMinimumHeight(36)
+        self.combo_industry_vertical.addItem("Custom / Manual Keywords", "")
+        for idx, preset in enumerate(INDUSTRY_PRESETS, start=1):
+            short_desc = preset.description.rstrip(".")
+            if len(short_desc) > 72:
+                short_desc = short_desc[:69] + "..."
+            self.combo_industry_vertical.addItem(
+                f"{preset.icon}  {idx}. {preset.name} — {short_desc}",
+                preset.id,
+            )
+            self.combo_industry_vertical.setItemData(
+                idx,
+                f"{preset.name}: {preset.description}\nTarget roles: {', '.join(preset.role_keywords[:6])}",
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        self.combo_industry_vertical.currentIndexChanged.connect(self._on_vertical_dropdown_changed)
+        v_search.addWidget(self.combo_industry_vertical, 0, 1, 1, 3)
+
+        self.lbl_vertical_desc = QLabel("Select an industry vertical above to auto-load its boolean search matrix and target roles.")
+        self.lbl_vertical_desc.setObjectName("TargetSectionHelp")
+        self.lbl_vertical_desc.setWordWrap(True)
+        v_search.addWidget(self.lbl_vertical_desc, 1, 1, 1, 3)
+
+        # Row 2: Search Mode + Email Type Filter
         lbl_mode = QLabel("Search Mode:")
         lbl_mode.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_mode, 0, 0)
+        v_search.addWidget(lbl_mode, 2, 0)
         self.combo_search_mode = QComboBox()
         self.combo_search_mode.setMinimumHeight(34)
         self.combo_search_mode.addItem("⚡ Deep Boolean Dork Expansion (Recommended)", SearchMode.DEEP_BOOLEAN)
         self.combo_search_mode.addItem("🔎 Simple Keyword Search (Fast Broad Scan)", SearchMode.SIMPLE)
         self.combo_search_mode.currentIndexChanged.connect(self._refresh_query_expansion_preview)
-        v_search.addWidget(self.combo_search_mode, 0, 1)
+        v_search.addWidget(self.combo_search_mode, 2, 1)
 
         lbl_etype = QLabel("Email Type Filter:")
         lbl_etype.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_etype, 0, 2)
+        v_search.addWidget(lbl_etype, 2, 2)
         self.combo_email_type = QComboBox()
         self.combo_email_type.setMinimumHeight(34)
         self.combo_email_type.addItem("🏢 Corporate Domains Only (Tier 1 & 2)", EmailTypeFilter.CORPORATE_ONLY)
         self.combo_email_type.addItem("🌐 All Emails (Corporate + Free Webmail)", EmailTypeFilter.ALL)
         self.combo_email_type.setCurrentIndex(1)
         self.combo_email_type.currentIndexChanged.connect(self._refresh_query_expansion_preview)
-        v_search.addWidget(self.combo_email_type, 0, 3)
+        v_search.addWidget(self.combo_email_type, 2, 3)
 
+        # Row 3: Boolean Matrix / Keywords
         lbl_kw = QLabel("Boolean Matrix / Keywords:")
         lbl_kw.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_kw, 1, 0)
+        v_search.addWidget(lbl_kw, 3, 0)
         self.edit_keywords = QTextEdit()
         self.edit_keywords.setObjectName("TargetInputBox")
         self.edit_keywords.setPlaceholderText(
-            'Click any vertical preset above or enter custom keywords / boolean operators, e.g. ("freight forwarding" OR "3PL")'
+            'Choose an industry vertical from the dropdown above or enter custom keywords / boolean operators, e.g. ("freight forwarding" OR "3PL")'
         )
         self.edit_keywords.setFixedHeight(64)
         self.edit_keywords.textChanged.connect(self._refresh_query_expansion_preview)
-        v_search.addWidget(self.edit_keywords, 1, 1, 1, 3)
+        v_search.addWidget(self.edit_keywords, 3, 1, 1, 3)
 
+        # Row 4: Industry / Niche + Target Role Keywords
         lbl_ind = QLabel("Industry / Niche:")
         lbl_ind.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_ind, 2, 0)
+        v_search.addWidget(lbl_ind, 4, 0)
         self.edit_industry = QLineEdit()
         self.edit_industry.setObjectName("TargetInputBox")
         self.edit_industry.setPlaceholderText("e.g. Shipping & Logistics, Wine Import, Venture Capital")
         self.edit_industry.setMinimumHeight(34)
         self.edit_industry.textChanged.connect(self._refresh_query_expansion_preview)
-        v_search.addWidget(self.edit_industry, 2, 1)
+        v_search.addWidget(self.edit_industry, 4, 1)
 
         lbl_role = QLabel("Target Role Keywords:")
         lbl_role.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_role, 2, 2)
+        v_search.addWidget(lbl_role, 4, 2)
         self.edit_role_query = QLineEdit()
         self.edit_role_query.setObjectName("TargetInputBox")
         self.edit_role_query.setPlaceholderText("e.g. sales@, procurement@, partnerships@, founder, director")
         self.edit_role_query.setMinimumHeight(34)
         self.edit_role_query.textChanged.connect(self._refresh_query_expansion_preview)
-        v_search.addWidget(self.edit_role_query, 2, 3)
+        v_search.addWidget(self.edit_role_query, 4, 3)
 
+        # Row 5: Country / TLD Filter + Target City / Region
         lbl_ctry = QLabel("Country / TLD Filter:")
         lbl_ctry.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_ctry, 3, 0)
+        v_search.addWidget(lbl_ctry, 5, 0)
         self.combo_country = QComboBox()
         self.combo_country.setMinimumHeight(34)
         for label, val in COMMON_COUNTRY_TLDS.items():
             self.combo_country.addItem(label, val)
         self.combo_country.currentIndexChanged.connect(self._refresh_query_expansion_preview)
-        v_search.addWidget(self.combo_country, 3, 1)
+        v_search.addWidget(self.combo_country, 5, 1)
 
         lbl_city = QLabel("Target City / Region:")
         lbl_city.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_city, 3, 2)
+        v_search.addWidget(lbl_city, 5, 2)
         self.edit_city = QLineEdit()
         self.edit_city.setObjectName("TargetInputBox")
         self.edit_city.setPlaceholderText("Optional: e.g. London, Lagos, Bordeaux, Napa, New York")
         self.edit_city.setMinimumHeight(34)
         self.edit_city.textChanged.connect(self._refresh_query_expansion_preview)
-        v_search.addWidget(self.edit_city, 3, 3)
+        v_search.addWidget(self.edit_city, 5, 3)
 
         v_search_root.addLayout(v_search)
 
         # Live Query Expansion Preview Banner
-        self.lbl_query_preview = QLabel("⚡ Select a preset or enter keywords to preview expanded boolean queries...")
+        self.lbl_query_preview = QLabel("⚡ Select an industry vertical or enter keywords to preview expanded boolean queries...")
         self.lbl_query_preview.setObjectName("ExpansionPreview")
         self.lbl_query_preview.setWordWrap(True)
         v_search_root.addWidget(self.lbl_query_preview)
@@ -558,7 +530,7 @@ class MainWindow(QMainWindow):
         self.panel_bulk.setVisible(False)
 
         # Pre-select the first B2B vertical so boolean matrix and preview are immediately actionable
-        self._toggle_preset("shipping_logistics", True)
+        self.combo_industry_vertical.setCurrentIndex(1)
 
         layout.addWidget(self.input_card)
 
@@ -1120,44 +1092,22 @@ class MainWindow(QMainWindow):
         self.console.verticalScrollBar().setValue(self.console.verticalScrollBar().maximum())
 
     # ---------------------------------------------------------
-    # 11-Vertical Preset Library Handlers
+    # Industry Vertical Dropdown Handler
     # ---------------------------------------------------------
-    def _select_preset_category(self, category: str) -> None:
-        self._active_preset_category = category
-        for cat_name, btn in self.category_buttons.items():
-            btn.setChecked(cat_name == category)
-        self._filter_preset_cards()
-
-    def _filter_preset_cards(self) -> None:
-        search_txt = self.edit_preset_search.text().strip().lower()
-        for preset in INDUSTRY_PRESETS:
-            btn = self.preset_buttons.get(preset.id)
-            if not btn:
-                continue
-            cat_match = self._active_preset_category == "All Verticals" or preset.category == self._active_preset_category
-            text_match = (
-                not search_txt
-                or search_txt in preset.name.lower()
-                or search_txt in preset.description.lower()
-                or search_txt in preset.category.lower()
+    def _on_vertical_dropdown_changed(self, _index: int = 0) -> None:
+        preset_id = self.combo_industry_vertical.currentData() or ""
+        if not preset_id:
+            self.selected_preset_ids = []
+            self.lbl_vertical_desc.setText(
+                "Custom mode: enter your own keywords, industry niche, and target role prefixes below."
             )
-            btn.setVisible(cat_match and text_match)
+            self._refresh_query_expansion_preview()
+            return
 
-    def _toggle_preset(self, preset_id: str, checked: bool) -> None:
-        btn = self.preset_buttons.get(preset_id)
-        if btn and btn.isChecked() != checked:
-            btn.setChecked(checked)
-        self._on_preset_card_toggled(preset_id, checked)
-
-    def _on_preset_card_toggled(self, preset_id: str, checked: bool) -> None:
-        if checked:
-            if preset_id not in self.selected_preset_ids:
-                self.selected_preset_ids.append(preset_id)
-        else:
-            if preset_id in self.selected_preset_ids:
-                self.selected_preset_ids.remove(preset_id)
-
+        self.selected_preset_ids = [preset_id]
+        preset = get_preset(preset_id)
         composed = compose_preset_selection(self.selected_preset_ids)
+
         self.edit_keywords.blockSignals(True)
         self.edit_industry.blockSignals(True)
         self.edit_role_query.blockSignals(True)
@@ -1168,27 +1118,13 @@ class MainWindow(QMainWindow):
         self.edit_industry.blockSignals(False)
         self.edit_role_query.blockSignals(False)
 
-        count = len(self.selected_preset_ids)
-        if count == 0:
-            self.lbl_preset_selection.setText("0 presets selected (click cards to multi-select)")
-        else:
-            names = ", ".join(composed["names"][:3])
-            if count > 3:
-                names += f" +{count - 3} more"
-            self.lbl_preset_selection.setText(f"{count} vertical(s) active: {names}")
+        if preset:
+            self.lbl_vertical_desc.setText(
+                f"Scope: {preset.description}  •  Est. Yield: {preset.yield_badge}"
+            )
+            if hasattr(self, "console"):
+                self._log("INFO", f"Selected industry vertical: {preset.name} ({preset.yield_badge})")
 
-        self._refresh_query_expansion_preview()
-        if hasattr(self, "console") and count > 0:
-            self._log("INFO", f"Updated preset matrix ({count} active): {', '.join(composed['names'])}")
-
-    def _clear_preset_selection(self) -> None:
-        self.selected_preset_ids.clear()
-        for btn in self.preset_buttons.values():
-            btn.setChecked(False)
-        self.edit_keywords.clear()
-        self.edit_industry.clear()
-        self.edit_role_query.clear()
-        self.lbl_preset_selection.setText("0 presets selected (click cards to multi-select)")
         self._refresh_query_expansion_preview()
 
     def _refresh_query_expansion_preview(self) -> None:
@@ -1207,7 +1143,7 @@ class MainWindow(QMainWindow):
             email_type_filter=email_type,
         )
         if not queries:
-            self.lbl_query_preview.setText("⚡ Select one or more vertical presets or enter keywords to build boolean queries.")
+            self.lbl_query_preview.setText("⚡ Select an industry vertical from the dropdown or enter keywords to build boolean queries.")
             return
         sample = queries[0].query
         if len(sample) > 115:
@@ -1283,7 +1219,7 @@ class MainWindow(QMainWindow):
                 return
 
         if cfg.mode == CrawlMode.KEYWORD_SEARCH and not cfg.search_query and not cfg.selected_presets:
-            QMessageBox.warning(self, "Missing Query", "Please select at least one vertical preset or enter search keywords.")
+            QMessageBox.warning(self, "Missing Query", "Please select an industry vertical from the dropdown or enter search keywords.")
             return
         if cfg.mode == CrawlMode.BULK_LIST and not cfg.target_urls:
             QMessageBox.warning(self, "Missing Domain List", "Please load or enter at least one target domain.")
@@ -1492,7 +1428,7 @@ class MainWindow(QMainWindow):
                 "No email addresses were found on the targeted sites.\n\n"
                 "Helpful hints:\n"
                 "• Protected sites (Facebook, Jumia, Amazon) block automated HTTP crawlers.\n"
-                "• Select one or more of the 11 B2B Vertical Presets in Keyword Search Discovery and click Start.\n"
+                "• Select an Industry Vertical from the dropdown in Keyword Search Discovery and click Start.\n"
                 "• Or switch to Domain Deep Crawl and enter any organization website with public /contact, /team, or /about pages."
             )
 
