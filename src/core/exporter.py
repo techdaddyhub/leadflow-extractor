@@ -1,6 +1,6 @@
 """
 LeadFlow Intelligence Suite - Multi-Format Exporter
-Supports high-performance export to CSV (UTF-8 BOM), Excel (XLSX), and JSON.
+Supports high-performance export to CSV (UTF-8 BOM), Excel (XLSX via pure-Python openpyxl), and JSON.
 """
 
 from __future__ import annotations
@@ -13,14 +13,25 @@ from .extractor import ExtractedLead
 from ..utils.config import DEFAULT_COLUMNS
 
 try:
-    import pandas as pd
-except ImportError:
-    pd = None
-
-try:
     import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
 except ImportError:
     openpyxl = None
+
+
+EXPORT_FIELD_KEYS = [
+    "email",
+    "quality_tier",
+    "extracted_name",
+    "domain",
+    "role",
+    "country_tld",
+    "mx_verified",
+    "confidence_score",
+    "source_url",
+    "http_status",
+    "timestamp",
+]
 
 
 class LeadExporter:
@@ -39,15 +50,8 @@ class LeadExporter:
                 writer.writerow(DEFAULT_COLUMNS)
             return str(path)
 
-        fieldnames = [
-            "email", "extracted_name", "domain", "role",
-            "country_tld", "confidence_score", "source_url",
-            "http_status", "timestamp"
-        ]
-
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
-            # Write custom friendly header
+            writer = csv.DictWriter(f, fieldnames=EXPORT_FIELD_KEYS, extrasaction="ignore")
             f.write(",".join(f'"{col}"' for col in DEFAULT_COLUMNS) + "\n")
             for r in rows:
                 writer.writerow(r)
@@ -56,35 +60,47 @@ class LeadExporter:
 
     @staticmethod
     def to_excel(leads: List[Union[ExtractedLead, Dict[str, Any]]], filepath: Union[str, Path]) -> str:
-        """Exports leads to Microsoft Excel .xlsx workbook."""
+        """Exports leads to Microsoft Excel .xlsx workbook using pure-Python openpyxl."""
         path = Path(filepath)
         path.parent.mkdir(parents=True, exist_ok=True)
 
         rows = [lead.to_dict() if isinstance(lead, ExtractedLead) else lead for lead in leads]
 
-        if pd is not None:
-            df = pd.DataFrame(rows)
-            # Rename columns to standard display names
-            rename_map = {
-                "email": "Email",
-                "extracted_name": "Extracted Name",
-                "domain": "Domain",
-                "role": "Role",
-                "country_tld": "Country/TLD",
-                "confidence_score": "Confidence Score",
-                "source_url": "Source URL",
-                "http_status": "HTTP Status",
-                "timestamp": "Timestamp",
-            }
-            df = df.rename(columns=rename_map)
-            # Reorder to match DEFAULT_COLUMNS if all present
-            ordered_cols = [c for c in DEFAULT_COLUMNS if c in df.columns]
-            if ordered_cols:
-                df = df[ordered_cols]
-            df.to_excel(path, index=False, engine="openpyxl")
+        if openpyxl is not None:
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "LeadFlow Leads"
+
+            header_font = Font(bold=True, color="FFFFFF")
+            header_fill = PatternFill(start_color="4F46E5", end_color="4F46E5", fill_type="solid")
+            header_align = Alignment(horizontal="center", vertical="center")
+
+            ws.append(DEFAULT_COLUMNS)
+            for col_idx in range(1, len(DEFAULT_COLUMNS) + 1):
+                cell = ws.cell(row=1, column=col_idx)
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = header_align
+
+            col_widths = [len(col) + 4 for col in DEFAULT_COLUMNS]
+
+            for r in rows:
+                row_values = [r.get(key, "") for key in EXPORT_FIELD_KEYS]
+                ws.append(row_values)
+                for idx, val in enumerate(row_values):
+                    val_len = len(str(val)) + 3
+                    if val_len > col_widths[idx]:
+                        col_widths[idx] = min(val_len, 60)
+
+            for idx, width in enumerate(col_widths, start=1):
+                col_letter = openpyxl.utils.get_column_letter(idx)
+                ws.column_dimensions[col_letter].width = width
+
+            ws.freeze_panes = "A2"
+            wb.save(path)
             return str(path)
 
-        # Fallback to pure CSV if pandas/openpyxl not present
+        # Fallback to pure CSV if openpyxl is unavailable
         csv_fallback = path.with_suffix(".csv")
         return LeadExporter.to_csv(leads, csv_fallback)
 
@@ -102,4 +118,3 @@ class LeadExporter:
                 json.dump(rows, f, ensure_ascii=False)
 
         return str(path)
-

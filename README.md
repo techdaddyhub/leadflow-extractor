@@ -104,21 +104,27 @@ leadflow-extractor/
 
 ## 📦 Building Standalone Windows Executable (.exe)
 
-LeadFlow includes an automated PyInstaller packaging pipeline with hidden import resolution and asset bundling:
+LeadFlow includes an automated PyInstaller packaging pipeline with hidden import resolution, Qt6 plugin isolation, and bundled assets:
 
 ```powershell
 python build_exe.py
 ```
 
-This compiles a standalone, single-file Windows executable:
+This compiles both Windows distribution formats:
+- `dist/LeadFlow-Extractor.exe` — Standalone single-file executable
+- `dist/LeadFlow-Extractor-Windows-Portable.zip` — Zero-extraction portable folder (**recommended if Windows Defender / SmartScreen slows down or blocks single-file `.exe` extraction**)
+
+You can also choose a specific build mode or enable a diagnostic console window:
+```powershell
+python build_exe.py --mode onefile
+python build_exe.py --mode onedir
+python build_exe.py --console
 ```
-dist/LeadFlow-Extractor.exe
-```
-Flags utilized:
-- `--noconsole`: Launches clean GUI without background terminal window.
-- `--onefile`: Self-contained standalone binary with all DLLs bundled.
-- `--icon=assets/icon.ico`: High-DPI Windows application icon.
-- `--hidden-import`: Automatically resolves PyQt6, httpx, lxml, and openpyxl components.
+
+### Windows Troubleshooting
+- **Diagnostic Log**: Startup and runtime logs are automatically written to `%LOCALAPPDATA%\LeadFlow\logs\leadflow.log`.
+- **Self-Test**: Run `LeadFlow-Extractor.exe --self-test` to verify the binary launches cleanly.
+- **SmartScreen / Defender**: If Windows Defender blocks the single-file `.exe`, extract and run `LeadFlow-Extractor.exe` from `LeadFlow-Extractor-Windows-Portable.zip` instead.
 
 ---
 

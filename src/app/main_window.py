@@ -47,13 +47,23 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.exporter import LeadExporter
+from ..core.presets import (
+    INDUSTRY_PRESETS,
+    PRESET_CATEGORIES,
+    QueryExpansionEngine,
+    compose_preset_selection,
+)
 from ..utils.config import (
     AppConfig,
     COMMON_COUNTRY_TLDS,
     CrawlConfig,
     CrawlMode,
     DEFAULT_COLUMNS,
+    EmailQualityTier,
+    EmailTypeFilter,
     ROLE_PATTERNS,
+    SearchMode,
+    get_resource_path,
 )
 from .styles import DARK_THEME_QSS
 from .workers import CrawlWorker
@@ -71,9 +81,13 @@ class MainWindow(QMainWindow):
         self.config: CrawlConfig = AppConfig.load_config()
         self.worker: Optional[CrawlWorker] = None
         self.leads_data: List[Dict[str, Any]] = []
+        self.selected_preset_ids: List[str] = []
+        self.preset_buttons: Dict[str, QPushButton] = {}
+        self.category_buttons: Dict[str, QPushButton] = {}
+        self._active_preset_category: str = "All Verticals"
 
         # Load Icon if present
-        icon_path = Path(__file__).resolve().parent.parent.parent / "assets" / "icon.ico"
+        icon_path = get_resource_path("assets", "icon.ico")
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
@@ -148,20 +162,26 @@ class MainWindow(QMainWindow):
         container = QWidget()
         layout = QHBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
+        layout.setSpacing(10)
 
-        # Metric 1: Leads Found
-        self.card_leads = self._build_kpi_card("TOTAL LEADS FOUND", "0", "#10b981")
-        # Metric 2: Rate
+        # Metric 1: Validated Leads Found
+        self.card_leads = self._build_kpi_card("VALIDATED EMAILS", "0", "#10b981")
+        # Metric 2: Queries Executed
+        self.card_queries = self._build_kpi_card("QUERIES EXECUTED", "0", "#a78bfa")
+        # Metric 3: Pages Crawled
+        self.card_scanned = self._build_kpi_card("PAGES CRAWLED", "0", "#38bdf8")
+        # Metric 4: Corporate vs Free Webmail Ratio
+        self.card_corp_ratio = self._build_kpi_card("CORP VS WEBMAIL", "0% Corp (0/0)", "#22d3ee")
+        # Metric 5: Extraction Rate
         self.card_rate = self._build_kpi_card("EXTRACTION RATE", "0.0 / min", "#6366f1")
-        # Metric 3: Scanned Pages
-        self.card_scanned = self._build_kpi_card("PAGES SCANNED", "0", "#38bdf8")
-        # Metric 4: Avg Confidence
+        # Metric 6: Avg Confidence
         self.card_conf = self._build_kpi_card("AVG CONFIDENCE", "0%", "#f59e0b")
 
         layout.addWidget(self.card_leads)
-        layout.addWidget(self.card_rate)
+        layout.addWidget(self.card_queries)
         layout.addWidget(self.card_scanned)
+        layout.addWidget(self.card_corp_ratio)
+        layout.addWidget(self.card_rate)
         layout.addWidget(self.card_conf)
 
         return container
@@ -245,17 +265,17 @@ class MainWindow(QMainWindow):
         # Mode Selection
         mode_box = QGroupBox("Target Input Mode")
         mode_layout = QHBoxLayout(mode_box)
+        self.radio_search = QRadioButton("Keyword & Query Search Engine Discovery (11 B2B Presets)")
         self.radio_domain = QRadioButton("Domain / Website Deep Crawl")
-        self.radio_search = QRadioButton("Keyword & Query Search Engine Discovery")
         self.radio_bulk = QRadioButton("Bulk Domain List (File / Text)")
-        self.radio_domain.setChecked(True)
+        self.radio_search.setChecked(True)
 
-        self.radio_domain.toggled.connect(self._on_mode_changed)
         self.radio_search.toggled.connect(self._on_mode_changed)
+        self.radio_domain.toggled.connect(self._on_mode_changed)
         self.radio_bulk.toggled.connect(self._on_mode_changed)
 
-        mode_layout.addWidget(self.radio_domain)
         mode_layout.addWidget(self.radio_search)
+        mode_layout.addWidget(self.radio_domain)
         mode_layout.addWidget(self.radio_bulk)
         layout.addWidget(mode_box)
 
@@ -273,7 +293,7 @@ class MainWindow(QMainWindow):
         # Header & Guidance
         lbl_dom_title = QLabel("🎯 TARGET WEBSITES TO CRAWL & EXTRACT LEADS FROM:")
         lbl_dom_title.setObjectName("TargetSectionHeader")
-        lbl_dom_help = QLabel("Enter websites below (one URL per line). Or click a 1-click sample button below to test immediately:")
+        lbl_dom_help = QLabel("Enter websites below (one URL per line). Or load a quick B2B sample list:")
         lbl_dom_help.setObjectName("TargetSectionHelp")
         v_dom.addWidget(lbl_dom_title)
         v_dom.addWidget(lbl_dom_help)
@@ -282,33 +302,33 @@ class MainWindow(QMainWindow):
         sample_row = QHBoxLayout()
         sample_row.setSpacing(8)
 
-        btn_sample_pastors = QPushButton("✨ ✝️ Sample: Pastors & Churches (60+ Leads)")
-        btn_sample_pastors.setObjectName("PresetBtn")
-        btn_sample_pastors.setToolTip("Click to instantly load verified church & pastor websites")
-        btn_sample_pastors.clicked.connect(lambda: self.txt_domain_targets.setPlainText(
-            "https://elevationchurch.org\nhttps://thevillagechurch.net\nhttps://saddleback.com\nhttps://life.church"
+        btn_sample_logistics = QPushButton("🚢 Sample: Shipping & Logistics")
+        btn_sample_logistics.setObjectName("PresetBtn")
+        btn_sample_logistics.setToolTip("Load public logistics and freight directory websites")
+        btn_sample_logistics.clicked.connect(lambda: self.txt_domain_targets.setPlainText(
+            "https://www.freightnet.com\nhttps://www.wcaworld.com\nhttps://www.flexport.com"
         ))
 
-        btn_sample_tech = QPushButton("✨ 🚀 Sample: Tech Startups")
-        btn_sample_tech.setObjectName("PresetBtn")
-        btn_sample_tech.setToolTip("Click to load technology startup directories")
-        btn_sample_tech.clicked.connect(lambda: self.txt_domain_targets.setPlainText(
-            "https://betalist.com\nhttps://techstars.com\nhttps://news.ycombinator.com"
+        btn_sample_wine = QPushButton("🍷 Sample: Wineries & Trade")
+        btn_sample_wine.setObjectName("PresetBtn")
+        btn_sample_wine.setToolTip("Load public wine trade and winery directory websites")
+        btn_sample_wine.clicked.connect(lambda: self.txt_domain_targets.setPlainText(
+            "https://www.beveragetradenetwork.com\nhttps://www.wineries.com\nhttps://www.decanter.com"
         ))
 
-        btn_sample_agency = QPushButton("✨ 💼 Sample: Agencies & B2B")
+        btn_sample_agency = QPushButton("📣 Sample: Marketing & VC")
         btn_sample_agency.setObjectName("PresetBtn")
-        btn_sample_agency.setToolTip("Click to load agency directories")
+        btn_sample_agency.setToolTip("Load marketing agency and startup investor directories")
         btn_sample_agency.clicked.connect(lambda: self.txt_domain_targets.setPlainText(
-            "https://clutch.co\nhttps://agencyanalytics.com"
+            "https://clutch.co\nhttps://agencyanalytics.com\nhttps://www.techstars.com"
         ))
 
         btn_clear_targets = QPushButton("🧹 Clear Box")
         btn_clear_targets.setObjectName("ClearBtn")
         btn_clear_targets.clicked.connect(lambda: self.txt_domain_targets.clear())
 
-        sample_row.addWidget(btn_sample_pastors)
-        sample_row.addWidget(btn_sample_tech)
+        sample_row.addWidget(btn_sample_logistics)
+        sample_row.addWidget(btn_sample_wine)
         sample_row.addWidget(btn_sample_agency)
         sample_row.addWidget(btn_clear_targets)
         sample_row.addStretch()
@@ -319,13 +339,12 @@ class MainWindow(QMainWindow):
         self.txt_domain_targets.setObjectName("TargetInputBox")
         self.txt_domain_targets.setPlaceholderText(
             "Enter target websites (one per line). Examples:\n"
-            "https://elevationchurch.org\n"
-            "https://thevillagechurch.net\n"
-            "https://saddleback.com"
+            "https://www.freightnet.com\n"
+            "https://clutch.co\n"
+            "https://www.beveragetradenetwork.com"
         )
-        # Pre-fill verified working targets by default so user can extract immediately
         self.txt_domain_targets.setPlainText(
-            "https://elevationchurch.org\nhttps://thevillagechurch.net\nhttps://saddleback.com"
+            "https://www.freightnet.com\nhttps://clutch.co\nhttps://www.beveragetradenetwork.com"
         )
         self.txt_domain_targets.setMinimumHeight(130)
         v_dom.addWidget(self.txt_domain_targets)
@@ -352,83 +371,159 @@ class MainWindow(QMainWindow):
 
         v_dom.addLayout(dom_options)
 
-        # --- Sub-panel 2: Search Engine Discovery ---
+        # --- Sub-panel 2: Upgraded Keyword Search Engine & 11-Vertical Preset Library ---
         self.panel_search = QWidget()
-        v_search = QGridLayout(self.panel_search)
-        v_search.setContentsMargins(6, 6, 6, 6)
-        v_search.setVerticalSpacing(12)
-        v_search.setHorizontalSpacing(16)
+        v_search_root = QVBoxLayout(self.panel_search)
+        v_search_root.setContentsMargins(6, 6, 6, 6)
+        v_search_root.setSpacing(12)
 
-        lbl_s_title = QLabel("🔍 SEARCH ENGINE LEAD DISCOVERY:")
+        # Header + Search Mode + Email Type bar
+        header_row = QHBoxLayout()
+        header_row.setSpacing(10)
+        lbl_s_title = QLabel("🔍 B2B KEYWORD SEARCH ENGINE & 11-VERTICAL 1-CLICK PRESETS")
         lbl_s_title.setObjectName("TargetSectionHeader")
-        v_search.addWidget(lbl_s_title, 0, 0, 1, 2)
+        header_row.addWidget(lbl_s_title)
+        header_row.addStretch()
 
-        lbl_kw = QLabel("Primary Keywords:")
+        self.lbl_preset_selection = QLabel("0 presets selected (click cards to multi-select)")
+        self.lbl_preset_selection.setStyleSheet("color: #38bdf8; font-weight: 600; font-size: 12px;")
+        header_row.addWidget(self.lbl_preset_selection)
+        v_search_root.addLayout(header_row)
+
+        # Preset Category Tabs + Preset Search + Clear
+        cat_toolbar = QHBoxLayout()
+        cat_toolbar.setSpacing(8)
+        for cat in PRESET_CATEGORIES:
+            btn_cat = QPushButton(cat)
+            btn_cat.setObjectName("CategoryTabBtn")
+            btn_cat.setCheckable(True)
+            btn_cat.setChecked(cat == "All Verticals")
+            btn_cat.clicked.connect(lambda checked, c=cat: self._select_preset_category(c))
+            self.category_buttons[cat] = btn_cat
+            cat_toolbar.addWidget(btn_cat)
+
+        cat_toolbar.addStretch()
+
+        self.edit_preset_search = QLineEdit()
+        self.edit_preset_search.setPlaceholderText("Filter 11 verticals...")
+        self.edit_preset_search.setMaximumWidth(210)
+        self.edit_preset_search.setMinimumHeight(30)
+        self.edit_preset_search.textChanged.connect(self._filter_preset_cards)
+        cat_toolbar.addWidget(self.edit_preset_search)
+
+        btn_clear_presets = QPushButton("Clear Selection")
+        btn_clear_presets.setObjectName("ClearBtn")
+        btn_clear_presets.clicked.connect(self._clear_preset_selection)
+        cat_toolbar.addWidget(btn_clear_presets)
+        v_search_root.addLayout(cat_toolbar)
+
+        # 11-Vertical Multi-Select Preset Grid
+        self.preset_grid_widget = QWidget()
+        self.preset_grid_layout = QGridLayout(self.preset_grid_widget)
+        self.preset_grid_layout.setContentsMargins(0, 2, 0, 2)
+        self.preset_grid_layout.setSpacing(8)
+
+        for idx, preset in enumerate(INDUSTRY_PRESETS):
+            btn = QPushButton(f"{preset.icon}  {preset.name}\n     {preset.yield_badge}")
+            btn.setObjectName("VerticalPresetCard")
+            btn.setCheckable(True)
+            btn.setToolTip(
+                f"{preset.name} ({preset.category})\n"
+                f"Sub-niches: {preset.description}\n"
+                f"Target roles: {', '.join(preset.role_keywords[:6])}\n"
+                f"Footprints: {', '.join(preset.domain_footprints[:4])}"
+            )
+            btn.clicked.connect(lambda checked, pid=preset.id: self._on_preset_card_toggled(pid, checked))
+            self.preset_buttons[preset.id] = btn
+            self.preset_grid_layout.addWidget(btn, idx // 3, idx % 3)
+
+        v_search_root.addWidget(self.preset_grid_widget)
+
+        # Search Matrix & Targeting Grid
+        v_search = QGridLayout()
+        v_search.setVerticalSpacing(10)
+        v_search.setHorizontalSpacing(14)
+
+        lbl_mode = QLabel("Search Mode:")
+        lbl_mode.setStyleSheet("font-weight: 600; color: #cbd5e1;")
+        v_search.addWidget(lbl_mode, 0, 0)
+        self.combo_search_mode = QComboBox()
+        self.combo_search_mode.setMinimumHeight(34)
+        self.combo_search_mode.addItem("⚡ Deep Boolean Dork Expansion (Recommended)", SearchMode.DEEP_BOOLEAN)
+        self.combo_search_mode.addItem("🔎 Simple Keyword Search (Fast Broad Scan)", SearchMode.SIMPLE)
+        self.combo_search_mode.currentIndexChanged.connect(self._refresh_query_expansion_preview)
+        v_search.addWidget(self.combo_search_mode, 0, 1)
+
+        lbl_etype = QLabel("Email Type Filter:")
+        lbl_etype.setStyleSheet("font-weight: 600; color: #cbd5e1;")
+        v_search.addWidget(lbl_etype, 0, 2)
+        self.combo_email_type = QComboBox()
+        self.combo_email_type.setMinimumHeight(34)
+        self.combo_email_type.addItem("🏢 Corporate Domains Only (Tier 1 & 2)", EmailTypeFilter.CORPORATE_ONLY)
+        self.combo_email_type.addItem("🌐 All Emails (Corporate + Free Webmail)", EmailTypeFilter.ALL)
+        self.combo_email_type.setCurrentIndex(1)
+        self.combo_email_type.currentIndexChanged.connect(self._refresh_query_expansion_preview)
+        v_search.addWidget(self.combo_email_type, 0, 3)
+
+        lbl_kw = QLabel("Boolean Matrix / Keywords:")
         lbl_kw.setStyleSheet("font-weight: 600; color: #cbd5e1;")
         v_search.addWidget(lbl_kw, 1, 0)
-        self.edit_keywords = QLineEdit()
+        self.edit_keywords = QTextEdit()
         self.edit_keywords.setObjectName("TargetInputBox")
-        self.edit_keywords.setPlaceholderText("e.g. pastors church directory, marketing agency, tech startup")
-        self.edit_keywords.setText("pastors church directory")
-        self.edit_keywords.setMinimumHeight(36)
-        v_search.addWidget(self.edit_keywords, 1, 1)
+        self.edit_keywords.setPlaceholderText(
+            'Click any vertical preset above or enter custom keywords / boolean operators, e.g. ("freight forwarding" OR "3PL")'
+        )
+        self.edit_keywords.setFixedHeight(64)
+        self.edit_keywords.textChanged.connect(self._refresh_query_expansion_preview)
+        v_search.addWidget(self.edit_keywords, 1, 1, 1, 3)
 
         lbl_ind = QLabel("Industry / Niche:")
         lbl_ind.setStyleSheet("font-weight: 600; color: #cbd5e1;")
         v_search.addWidget(lbl_ind, 2, 0)
         self.edit_industry = QLineEdit()
         self.edit_industry.setObjectName("TargetInputBox")
-        self.edit_industry.setPlaceholderText("e.g. Churches, Fintech, Healthcare, B2B Marketing")
-        self.edit_industry.setText("Churches")
-        self.edit_industry.setMinimumHeight(36)
+        self.edit_industry.setPlaceholderText("e.g. Shipping & Logistics, Wine Import, Venture Capital")
+        self.edit_industry.setMinimumHeight(34)
+        self.edit_industry.textChanged.connect(self._refresh_query_expansion_preview)
         v_search.addWidget(self.edit_industry, 2, 1)
 
-        lbl_role = QLabel("Target Executive / Role:")
+        lbl_role = QLabel("Target Role Keywords:")
         lbl_role.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_role, 3, 0)
+        v_search.addWidget(lbl_role, 2, 2)
         self.edit_role_query = QLineEdit()
         self.edit_role_query.setObjectName("TargetInputBox")
-        self.edit_role_query.setPlaceholderText("e.g. Pastor, CEO, Founder, Director")
-        self.edit_role_query.setText("Pastor")
-        self.edit_role_query.setMinimumHeight(36)
-        v_search.addWidget(self.edit_role_query, 3, 1)
+        self.edit_role_query.setPlaceholderText("e.g. sales@, procurement@, partnerships@, founder, director")
+        self.edit_role_query.setMinimumHeight(34)
+        self.edit_role_query.textChanged.connect(self._refresh_query_expansion_preview)
+        v_search.addWidget(self.edit_role_query, 2, 3)
 
-        lbl_ctry = QLabel("Country TLD Filter:")
+        lbl_ctry = QLabel("Country / TLD Filter:")
         lbl_ctry.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_ctry, 4, 0)
+        v_search.addWidget(lbl_ctry, 3, 0)
         self.combo_country = QComboBox()
-        self.combo_country.setMinimumHeight(36)
+        self.combo_country.setMinimumHeight(34)
         for label, val in COMMON_COUNTRY_TLDS.items():
             self.combo_country.addItem(label, val)
-        v_search.addWidget(self.combo_country, 4, 1)
+        self.combo_country.currentIndexChanged.connect(self._refresh_query_expansion_preview)
+        v_search.addWidget(self.combo_country, 3, 1)
 
-        # Quick Presets Row
-        lbl_pre = QLabel("1-Click Presets:")
-        lbl_pre.setStyleSheet("font-weight: 600; color: #cbd5e1;")
-        v_search.addWidget(lbl_pre, 5, 0)
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(8)
+        lbl_city = QLabel("Target City / Region:")
+        lbl_city.setStyleSheet("font-weight: 600; color: #cbd5e1;")
+        v_search.addWidget(lbl_city, 3, 2)
+        self.edit_city = QLineEdit()
+        self.edit_city.setObjectName("TargetInputBox")
+        self.edit_city.setPlaceholderText("Optional: e.g. London, Lagos, Bordeaux, Napa, New York")
+        self.edit_city.setMinimumHeight(34)
+        self.edit_city.textChanged.connect(self._refresh_query_expansion_preview)
+        v_search.addWidget(self.edit_city, 3, 3)
 
-        btn_preset_pastor = QPushButton("✨ ✝️ Pastors & Churches")
-        btn_preset_pastor.setObjectName("PresetBtn")
-        btn_preset_pastor.setMinimumHeight(32)
-        btn_preset_pastor.clicked.connect(lambda: self._apply_preset("pastors church directory", "Churches", "Pastor"))
-        
-        btn_preset_founder = QPushButton("✨ 🚀 Tech Founders")
-        btn_preset_founder.setObjectName("PresetBtn")
-        btn_preset_founder.setMinimumHeight(32)
-        btn_preset_founder.clicked.connect(lambda: self._apply_preset("software SaaS startups", "Technology", "CEO / Founder"))
-        
-        btn_preset_sales = QPushButton("💼 Sales & Marketing")
-        btn_preset_sales.setObjectName("PresetBtn")
-        btn_preset_sales.setMinimumHeight(32)
-        btn_preset_sales.clicked.connect(lambda: self._apply_preset("b2b marketing agency", "Marketing", "VP Sales"))
+        v_search_root.addLayout(v_search)
 
-        preset_row.addWidget(btn_preset_pastor)
-        preset_row.addWidget(btn_preset_founder)
-        preset_row.addWidget(btn_preset_sales)
-        preset_row.addStretch()
-        v_search.addLayout(preset_row, 5, 1)
+        # Live Query Expansion Preview Banner
+        self.lbl_query_preview = QLabel("⚡ Select a preset or enter keywords to preview expanded boolean queries...")
+        self.lbl_query_preview.setObjectName("ExpansionPreview")
+        self.lbl_query_preview.setWordWrap(True)
+        v_search_root.addWidget(self.lbl_query_preview)
 
         # --- Sub-panel 3: Bulk Domain List ---
         self.panel_bulk = QWidget()
@@ -452,15 +547,18 @@ class MainWindow(QMainWindow):
 
         self.txt_bulk_domains = QTextEdit()
         self.txt_bulk_domains.setObjectName("TargetInputBox")
-        self.txt_bulk_domains.setPlaceholderText("Paste domain list here or use import button above...\nelevationchurch.org\nthevillagechurch.net\nsaddleback.com")
+        self.txt_bulk_domains.setPlaceholderText("Paste domain list here or use import button above...\nfreightnet.com\nbeveragetradenetwork.com\nclutch.co")
         self.txt_bulk_domains.setMinimumHeight(130)
         v_bulk.addWidget(self.txt_bulk_domains)
 
-        self.card_layout.addWidget(self.panel_domain)
         self.card_layout.addWidget(self.panel_search)
+        self.card_layout.addWidget(self.panel_domain)
         self.card_layout.addWidget(self.panel_bulk)
-        self.panel_search.setVisible(False)
+        self.panel_domain.setVisible(False)
         self.panel_bulk.setVisible(False)
+
+        # Pre-select the first B2B vertical so boolean matrix and preview are immediately actionable
+        self._toggle_preset("shipping_logistics", True)
 
         layout.addWidget(self.input_card)
 
@@ -548,9 +646,19 @@ class MainWindow(QMainWindow):
         filter_bar.addWidget(QLabel("🔍 Filter Results:"))
         self.edit_table_filter = QLineEdit()
         self.edit_table_filter.setObjectName("TargetInputBox")
-        self.edit_table_filter.setPlaceholderText("Filter by email, domain, role, or country...")
-        self.edit_table_filter.textChanged.connect(self._apply_table_filter)
+        self.edit_table_filter.setPlaceholderText("Filter by email, tier, domain, role, or country...")
+        self.edit_table_filter.textChanged.connect(lambda _: self._apply_table_filter())
         filter_bar.addWidget(self.edit_table_filter, stretch=2)
+
+        self.combo_tier_filter = QComboBox()
+        self.combo_tier_filter.setMinimumHeight(34)
+        self.combo_tier_filter.addItem("All Quality Tiers", "ALL")
+        self.combo_tier_filter.addItem("Tier 1 (High Value Only)", EmailQualityTier.TIER_1.value)
+        self.combo_tier_filter.addItem("Corporate Only (Tier 1 & 2)", "CORPORATE")
+        self.combo_tier_filter.addItem("Tier 2 (General Business)", EmailQualityTier.TIER_2.value)
+        self.combo_tier_filter.addItem("Tier 3 (Webmail)", EmailQualityTier.TIER_3.value)
+        self.combo_tier_filter.currentIndexChanged.connect(lambda _: self._apply_table_filter())
+        filter_bar.addWidget(self.combo_tier_filter)
 
         self.lbl_record_count = QLabel("Showing 0 leads")
         self.lbl_record_count.setStyleSheet("color: #38bdf8; font-weight: 700; font-size: 13px;")
@@ -575,16 +683,18 @@ class MainWindow(QMainWindow):
         self.table.customContextMenuRequested.connect(self._show_table_context_menu)
         self.table.doubleClicked.connect(self._on_table_double_click)
 
-        # Set specific default widths
-        self.table.setColumnWidth(0, 220)  # Email
-        self.table.setColumnWidth(1, 140)  # Extracted Name
-        self.table.setColumnWidth(2, 150)  # Domain
-        self.table.setColumnWidth(3, 130)  # Role
-        self.table.setColumnWidth(4, 120)  # Country/TLD
-        self.table.setColumnWidth(5, 110)  # Confidence
-        self.table.setColumnWidth(6, 200)  # Source URL
-        self.table.setColumnWidth(7, 85)   # HTTP Status
-        self.table.setColumnWidth(8, 140)  # Timestamp
+        # Set specific default widths (11 columns)
+        self.table.setColumnWidth(0, 210)  # Email
+        self.table.setColumnWidth(1, 165)  # Quality Tier
+        self.table.setColumnWidth(2, 130)  # Extracted Name
+        self.table.setColumnWidth(3, 140)  # Domain
+        self.table.setColumnWidth(4, 135)  # Role
+        self.table.setColumnWidth(5, 115)  # Country/TLD
+        self.table.setColumnWidth(6, 90)   # MX Status
+        self.table.setColumnWidth(7, 95)   # Confidence
+        self.table.setColumnWidth(8, 190)  # Source URL
+        self.table.setColumnWidth(9, 80)   # HTTP Status
+        self.table.setColumnWidth(10, 135) # Timestamp
 
         layout.addWidget(self.table)
         return tab
@@ -624,7 +734,7 @@ class MainWindow(QMainWindow):
         self._log("INFO", "Copied full row to clipboard.")
 
     def _open_source_url(self, row: int) -> None:
-        item = self.table.item(row, 6)
+        item = self.table.item(row, 8)
         if item and item.text().startswith("http"):
             webbrowser.open(item.text())
 
@@ -637,16 +747,31 @@ class MainWindow(QMainWindow):
     def _on_table_double_click(self, index) -> None:
         self._copy_table_cell(index.row(), 0)
 
-    def _apply_table_filter(self, text: str) -> None:
-        query = text.strip().lower()
+    def _apply_table_filter(self, text: Optional[str] = None) -> None:
+        query = (text if text is not None else self.edit_table_filter.text()).strip().lower()
+        tier_filter = self.combo_tier_filter.currentData() if hasattr(self, "combo_tier_filter") else "ALL"
         visible_count = 0
+
         for r in range(self.table.rowCount()):
-            match = False
-            for c in range(self.table.columnCount()):
-                item = self.table.item(r, c)
-                if item and query in item.text().lower():
-                    match = True
-                    break
+            tier_item = self.table.item(r, 1)
+            tier_text = tier_item.text() if tier_item else ""
+
+            tier_match = True
+            if tier_filter == "CORPORATE":
+                tier_match = tier_text in (EmailQualityTier.TIER_1.value, EmailQualityTier.TIER_2.value)
+            elif tier_filter and tier_filter != "ALL":
+                tier_match = tier_text == tier_filter
+
+            text_match = True
+            if query:
+                text_match = False
+                for c in range(self.table.columnCount()):
+                    item = self.table.item(r, c)
+                    if item and query in item.text().lower():
+                        text_match = True
+                        break
+
+            match = tier_match and text_match
             self.table.setRowHidden(r, not match)
             if match:
                 visible_count += 1
@@ -685,7 +810,7 @@ class MainWindow(QMainWindow):
         self.chk_obfuscation.setMinimumHeight(28)
         v_filter.addWidget(self.chk_obfuscation)
 
-        self.chk_mx = QCheckBox("Domain MX Record Validation: Perform DNS verification to check if domain receives mail")
+        self.chk_mx = QCheckBox("Async Domain MX Record Validation: Non-blocking DNS lookup to filter dead domains before export")
         self.chk_mx.setChecked(False)
         self.chk_mx.setMinimumHeight(28)
         v_filter.addWidget(self.chk_mx)
@@ -901,6 +1026,10 @@ class MainWindow(QMainWindow):
         roles: Dict[str, int] = {}
         countries: Dict[str, int] = {}
         domains: Dict[str, int] = {}
+        tiers: Dict[str, int] = {}
+        corp_count = 0
+        webmail_count = 0
+        mx_valid_count = 0
 
         for lead in self.leads_data:
             r = lead.get("role", "Unknown")
@@ -912,14 +1041,34 @@ class MainWindow(QMainWindow):
             d = lead.get("domain", "Unknown")
             domains[d] = domains.get(d, 0) + 1
 
+            t = lead.get("quality_tier", EmailQualityTier.TIER_2.value)
+            tiers[t] = tiers.get(t, 0) + 1
+
+            if lead.get("is_corporate", t != EmailQualityTier.TIER_3.value):
+                corp_count += 1
+            else:
+                webmail_count += 1
+
+            if lead.get("mx_verified") == "Valid":
+                mx_valid_count += 1
+
+        corp_pct = (corp_count / total) * 100
         lines = [
-            f"=== LEADFLOW HARVEST INTELLIGENCE REPORT ===",
+            "=== LEADFLOW HARVEST INTELLIGENCE REPORT ===",
             f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
             f"Total Validated Leads: {total}",
             f"Unique Domains Harvested: {len(domains)}",
+            f"Corporate vs. Free Webmail: {corp_count} Corporate ({corp_pct:.1f}%) / {webmail_count} Webmail ({100 - corp_pct:.1f}%)",
+            f"MX DNS Verified Leads: {mx_valid_count} / {total}",
             "",
-            "--- ROLE DISTRIBUTION ---"
+            "--- EMAIL QUALITY TIER DISTRIBUTION ---",
         ]
+        for tier_label, count in sorted(tiers.items(), key=lambda x: x[0]):
+            pct = (count / total) * 100
+            lines.append(f"  • {tier_label}: {count} ({pct:.1f}%)")
+
+        lines.append("")
+        lines.append("--- ROLE DISTRIBUTION ---")
         for role, count in sorted(roles.items(), key=lambda x: x[1], reverse=True):
             pct = (count / total) * 100
             lines.append(f"  • {role}: {count} ({pct:.1f}%)")
@@ -971,6 +1120,104 @@ class MainWindow(QMainWindow):
         self.console.verticalScrollBar().setValue(self.console.verticalScrollBar().maximum())
 
     # ---------------------------------------------------------
+    # 11-Vertical Preset Library Handlers
+    # ---------------------------------------------------------
+    def _select_preset_category(self, category: str) -> None:
+        self._active_preset_category = category
+        for cat_name, btn in self.category_buttons.items():
+            btn.setChecked(cat_name == category)
+        self._filter_preset_cards()
+
+    def _filter_preset_cards(self) -> None:
+        search_txt = self.edit_preset_search.text().strip().lower()
+        for preset in INDUSTRY_PRESETS:
+            btn = self.preset_buttons.get(preset.id)
+            if not btn:
+                continue
+            cat_match = self._active_preset_category == "All Verticals" or preset.category == self._active_preset_category
+            text_match = (
+                not search_txt
+                or search_txt in preset.name.lower()
+                or search_txt in preset.description.lower()
+                or search_txt in preset.category.lower()
+            )
+            btn.setVisible(cat_match and text_match)
+
+    def _toggle_preset(self, preset_id: str, checked: bool) -> None:
+        btn = self.preset_buttons.get(preset_id)
+        if btn and btn.isChecked() != checked:
+            btn.setChecked(checked)
+        self._on_preset_card_toggled(preset_id, checked)
+
+    def _on_preset_card_toggled(self, preset_id: str, checked: bool) -> None:
+        if checked:
+            if preset_id not in self.selected_preset_ids:
+                self.selected_preset_ids.append(preset_id)
+        else:
+            if preset_id in self.selected_preset_ids:
+                self.selected_preset_ids.remove(preset_id)
+
+        composed = compose_preset_selection(self.selected_preset_ids)
+        self.edit_keywords.blockSignals(True)
+        self.edit_industry.blockSignals(True)
+        self.edit_role_query.blockSignals(True)
+        self.edit_keywords.setPlainText(str(composed["keywords"]))
+        self.edit_industry.setText(str(composed["industry"]))
+        self.edit_role_query.setText(str(composed["roles"]))
+        self.edit_keywords.blockSignals(False)
+        self.edit_industry.blockSignals(False)
+        self.edit_role_query.blockSignals(False)
+
+        count = len(self.selected_preset_ids)
+        if count == 0:
+            self.lbl_preset_selection.setText("0 presets selected (click cards to multi-select)")
+        else:
+            names = ", ".join(composed["names"][:3])
+            if count > 3:
+                names += f" +{count - 3} more"
+            self.lbl_preset_selection.setText(f"{count} vertical(s) active: {names}")
+
+        self._refresh_query_expansion_preview()
+        if hasattr(self, "console") and count > 0:
+            self._log("INFO", f"Updated preset matrix ({count} active): {', '.join(composed['names'])}")
+
+    def _clear_preset_selection(self) -> None:
+        self.selected_preset_ids.clear()
+        for btn in self.preset_buttons.values():
+            btn.setChecked(False)
+        self.edit_keywords.clear()
+        self.edit_industry.clear()
+        self.edit_role_query.clear()
+        self.lbl_preset_selection.setText("0 presets selected (click cards to multi-select)")
+        self._refresh_query_expansion_preview()
+
+    def _refresh_query_expansion_preview(self) -> None:
+        if not hasattr(self, "lbl_query_preview"):
+            return
+        search_mode = self.combo_search_mode.currentData() or SearchMode.DEEP_BOOLEAN
+        email_type = self.combo_email_type.currentData() or EmailTypeFilter.ALL
+        queries = QueryExpansionEngine.build_queries(
+            search_query=self.edit_keywords.toPlainText().strip(),
+            industry_niche=self.edit_industry.text().strip(),
+            role_query=self.edit_role_query.text().strip(),
+            country_tld=self.combo_country.currentData() or "",
+            target_city=self.edit_city.text().strip(),
+            selected_presets=self.selected_preset_ids,
+            search_mode=search_mode,
+            email_type_filter=email_type,
+        )
+        if not queries:
+            self.lbl_query_preview.setText("⚡ Select one or more vertical presets or enter keywords to build boolean queries.")
+            return
+        sample = queries[0].query
+        if len(sample) > 115:
+            sample = sample[:112] + "..."
+        self.lbl_query_preview.setText(
+            f"⚡ {search_mode.value}: {len(queries)} expanded queries ready | "
+            f"{email_type.value}\n   Sample Query 1: {sample}"
+        )
+
+    # ---------------------------------------------------------
     # Crawl Execution & Reactive State Handlers
     # ---------------------------------------------------------
     def _compile_current_config(self) -> CrawlConfig:
@@ -978,18 +1225,24 @@ class MainWindow(QMainWindow):
 
         if self.radio_search.isChecked():
             config.mode = CrawlMode.KEYWORD_SEARCH
-            config.search_query = self.edit_keywords.text().strip()
+            config.search_query = self.edit_keywords.toPlainText().strip()
             config.industry_niche = self.edit_industry.text().strip()
             config.role_query = self.edit_role_query.text().strip()
             config.country_tld = self.combo_country.currentData() or ""
+            config.target_city = self.edit_city.text().strip()
+            config.selected_presets = list(self.selected_preset_ids)
+            config.search_mode = self.combo_search_mode.currentData() or SearchMode.DEEP_BOOLEAN
+            config.email_type_filter = self.combo_email_type.currentData() or EmailTypeFilter.ALL
         elif self.radio_bulk.isChecked():
             config.mode = CrawlMode.BULK_LIST
             raw = self.txt_bulk_domains.toPlainText()
             config.target_urls = [line.strip() for line in raw.splitlines() if line.strip()]
+            config.email_type_filter = self.combo_email_type.currentData() or EmailTypeFilter.ALL
         else:
             config.mode = CrawlMode.DOMAIN_CRAWL
             raw = self.txt_domain_targets.toPlainText()
             config.target_urls = [u.strip() for u in raw.splitlines() if u.strip()]
+            config.email_type_filter = self.combo_email_type.currentData() or EmailTypeFilter.ALL
 
         config.max_depth = self.spin_depth.value()
         config.batch_target = self.spin_batch_target.value()
@@ -1012,31 +1265,25 @@ class MainWindow(QMainWindow):
 
         return config
 
-    def _apply_preset(self, keywords: str, niche: str, role: str) -> None:
-        self.edit_keywords.setText(keywords)
-        self.edit_industry.setText(niche)
-        self.edit_role_query.setText(role)
-        self._log("INFO", f"Applied search preset: '{keywords}' (Role: {role})")
-
     def _start_crawl(self) -> None:
         cfg = self._compile_current_config()
 
         # Sanity check targets
         if cfg.mode == CrawlMode.DOMAIN_CRAWL:
             if not cfg.target_urls:
-                QMessageBox.warning(self, "Missing Target", "Please specify at least one target website URL.\n\nExample:\nhttps://www.churchfinder.com\nhttps://saddleback.com")
+                QMessageBox.warning(self, "Missing Target", "Please specify at least one target website URL.")
                 return
             if all("example.com" in u.lower() for u in cfg.target_urls):
                 QMessageBox.information(
                     self,
                     "Placeholder Domain Notice",
                     "'example.com' is an empty reserved domain with no contact information.\n\n"
-                    "Please enter real websites (such as church, business, agency, or directory URLs) to extract leads."
+                    "Please enter real business or directory URLs to extract leads."
                 )
                 return
 
-        if cfg.mode == CrawlMode.KEYWORD_SEARCH and not cfg.search_query:
-            QMessageBox.warning(self, "Missing Query", "Please specify search keywords for discovery (or click a Niche Preset).")
+        if cfg.mode == CrawlMode.KEYWORD_SEARCH and not cfg.search_query and not cfg.selected_presets:
+            QMessageBox.warning(self, "Missing Query", "Please select at least one vertical preset or enter search keywords.")
             return
         if cfg.mode == CrawlMode.BULK_LIST and not cfg.target_urls:
             QMessageBox.warning(self, "Missing Domain List", "Please load or enter at least one target domain.")
@@ -1057,8 +1304,7 @@ class MainWindow(QMainWindow):
 
         self.worker.start()
         self._log("INFO", f"Extraction initiated. Mode: {cfg.mode.value} | Batch Target: {cfg.batch_target}")
-        
-        # Switch immediately to Live Leads Grid so results stream in right in front of the user!
+
         self.tab_widget.setCurrentIndex(1)
 
     def _toggle_pause(self) -> None:
@@ -1089,6 +1335,9 @@ class MainWindow(QMainWindow):
         self.table.setRowCount(0)
         self._update_record_count_label()
         self.card_leads.value_label.setText("0")
+        self.card_queries.value_label.setText("0")
+        self.card_scanned.value_label.setText("0")
+        self.card_corp_ratio.value_label.setText("0% Corp (0/0)")
         self.card_rate.value_label.setText("0.0 / min")
         self.card_conf.value_label.setText("0%")
         self.txt_summary.clear()
@@ -1099,19 +1348,24 @@ class MainWindow(QMainWindow):
         self._log("INFO", "Data grid reset.")
 
     def _handle_lead_found(self, lead_dict: Dict[str, Any]) -> None:
-        """Appends new lead row to table grid reactively."""
+        """Appends new quality-tiered lead row to table grid reactively."""
         self.leads_data.append(lead_dict)
 
         row_idx = self.table.rowCount()
         self.table.insertRow(row_idx)
 
-        # Columns: Email, Name, Domain, Role, Country/TLD, Confidence, Source URL, Status, Timestamp
+        quality_tier = lead_dict.get("quality_tier", EmailQualityTier.TIER_2.value)
+        mx_status = lead_dict.get("mx_verified", "Unchecked")
+
+        # 11 Columns: Email, Quality Tier, Name, Domain, Role, Country/TLD, MX Status, Confidence, Source URL, Status, Timestamp
         items = [
             lead_dict.get("email", ""),
+            quality_tier,
             lead_dict.get("extracted_name", ""),
             lead_dict.get("domain", ""),
             lead_dict.get("role", ""),
             lead_dict.get("country_tld", ""),
+            mx_status,
             f"{lead_dict.get('confidence_score', 0)}%",
             lead_dict.get("source_url", ""),
             str(lead_dict.get("http_status", "")),
@@ -1120,14 +1374,27 @@ class MainWindow(QMainWindow):
 
         for col_idx, text in enumerate(items):
             item = QTableWidgetItem(text)
-            # Center specific columns
-            if col_idx in [3, 4, 5, 7]:
+            if col_idx in (1, 4, 5, 6, 7, 9):
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             if col_idx == 0:
                 item.setForeground(QColor("#818cf8"))
                 item.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
-            elif col_idx == 5:
-                # Color code confidence
+            elif col_idx == 1:
+                item.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+                if quality_tier == EmailQualityTier.TIER_1.value:
+                    item.setForeground(QColor("#10b981"))
+                elif quality_tier == EmailQualityTier.TIER_2.value:
+                    item.setForeground(QColor("#38bdf8"))
+                else:
+                    item.setForeground(QColor("#f59e0b"))
+            elif col_idx == 6:
+                if mx_status == "Valid":
+                    item.setForeground(QColor("#10b981"))
+                elif mx_status == "Invalid":
+                    item.setForeground(QColor("#ef4444"))
+                else:
+                    item.setForeground(QColor("#94a3b8"))
+            elif col_idx == 7:
                 score = lead_dict.get("confidence_score", 0)
                 if score >= 85:
                     item.setForeground(QColor("#10b981"))
@@ -1138,30 +1405,47 @@ class MainWindow(QMainWindow):
 
             self.table.setItem(row_idx, col_idx, item)
 
-        self._update_record_count_label()
+        self._apply_table_filter()
 
-        # Update tab and control bar count badges
         total_leads = len(self.leads_data)
         self.tab_widget.setTabText(1, f"📋 Live Leads Grid ({total_leads})")
         if hasattr(self, "btn_view_leads"):
             self.btn_view_leads.setText(f"📊  View Live Leads ({total_leads})")
 
-        # Update average confidence KPI
+        # Update average confidence & corporate ratio KPIs immediately
         conf_scores = [d.get("confidence_score", 0) for d in self.leads_data]
         if conf_scores:
             avg_conf = sum(conf_scores) / len(conf_scores)
             self.card_conf.value_label.setText(f"{avg_conf:.0f}%")
 
+        corp = sum(1 for d in self.leads_data if d.get("is_corporate", d.get("quality_tier") != EmailQualityTier.TIER_3.value))
+        webmail = total_leads - corp
+        corp_pct = int(round((corp / max(1, total_leads)) * 100))
+        self.card_corp_ratio.value_label.setText(f"{corp_pct}% ({corp}/{webmail})")
+
     def _handle_progress_update(self, stats: Dict[str, Any]) -> None:
         leads_count = stats.get("leads_count", 0)
         scanned_count = stats.get("scanned_count", 0)
+        queries_exec = stats.get("queries_executed", 0)
+        queries_total = stats.get("queries_total", 0)
+        corp_count = stats.get("corporate_count")
+        webmail_count = stats.get("webmail_count")
         rate = stats.get("rate", 0.0)
         current_url = stats.get("current_url", "")
 
         # Update KPI cards
         self.card_leads.value_label.setText(str(leads_count))
+        if queries_total > 0:
+            self.card_queries.value_label.setText(f"{queries_exec} / {queries_total}")
+        else:
+            self.card_queries.value_label.setText(str(queries_exec))
         self.card_scanned.value_label.setText(str(scanned_count))
         self.card_rate.value_label.setText(f"{rate:.1f} / min")
+
+        if corp_count is not None and webmail_count is not None:
+            total_classified = corp_count + webmail_count
+            corp_pct = int(round((corp_count / max(1, total_classified)) * 100)) if total_classified else 0
+            self.card_corp_ratio.value_label.setText(f"{corp_pct}% ({corp_count}/{webmail_count})")
 
         # Update Progress Bar
         batch_target = self.spin_batch_target.value()
@@ -1208,11 +1492,27 @@ class MainWindow(QMainWindow):
                 "No email addresses were found on the targeted sites.\n\n"
                 "Helpful hints:\n"
                 "• Protected sites (Facebook, Jumia, Amazon) block automated HTTP crawlers.\n"
-                "• To see immediate results, click '✨ ✝️ Sample: Pastors & Churches' in Target Setup and click Start.\n"
-                "• Or enter any organization website with a public /contact, /team, or /about page."
+                "• Select one or more of the 11 B2B Vertical Presets in Keyword Search Discovery and click Start.\n"
+                "• Or switch to Domain Deep Crawl and enter any organization website with public /contact, /team, or /about pages."
             )
 
     def _handle_worker_error(self, error_msg: str) -> None:
         self._log("ERROR", f"Worker error: {error_msg}")
         QMessageBox.warning(self, "Worker Notice", f"An error occurred during extraction:\n{error_msg}")
+
+    def closeEvent(self, event) -> None:
+        """Gracefully stops background worker and persists settings before exit."""
+        try:
+            AppConfig.save_config(self._compile_current_config())
+        except Exception:
+            pass
+
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.stop()
+            self.worker.wait(3000)
+            if self.worker.isRunning():
+                self.worker.terminate()
+                self.worker.wait(1000)
+
+        super().closeEvent(event)
 

@@ -85,6 +85,7 @@ class CrawlWorker(QThread):
                     task.cancel()
                 if pending:
                     self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                self._loop.run_until_complete(self._loop.shutdown_asyncgens())
                 self._loop.close()
             except Exception:
                 pass

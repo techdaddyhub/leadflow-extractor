@@ -29,26 +29,59 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyinstaller
 
-      - name: Compile Windows Executable with PyInstaller
+      - name: Run Core and GUI Unit Tests
         run: |
-          python build_exe.py
+          python tests/test_core.py
+          python tests/test_gui.py
 
-      - name: Upload Build Artifact
+      - name: Compile Windows Executable and Portable Archive
+        run: |
+          python build_exe.py --mode both
+
+      - name: Smoke Test Compiled Standalone Executable
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $proc = Start-Process -FilePath "dist\LeadFlow-Extractor.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            Write-Host "Standalone EXE self-test failed with exit code $($proc.ExitCode)"
+            $logPath = Join-Path $env:LOCALAPPDATA "LeadFlow\logs\leadflow.log"
+            if (Test-Path $logPath) { Get-Content $logPath }
+            exit $proc.ExitCode
+          }
+          Write-Host "Standalone EXE self-test PASSED."
+
+      - name: Smoke Test Compiled Portable Executable
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $proc = Start-Process -FilePath "dist\LeadFlow-Extractor-Portable\LeadFlow-Extractor.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            Write-Host "Portable EXE self-test failed with exit code $($proc.ExitCode)"
+            $logPath = Join-Path $env:LOCALAPPDATA "LeadFlow\logs\leadflow.log"
+            if (Test-Path $logPath) { Get-Content $logPath }
+            exit $proc.ExitCode
+          }
+          Write-Host "Portable EXE self-test PASSED."
+
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: LeadFlow-Email-Extractor-Windows
-          path: dist/LeadFlow-Extractor.exe
+          path: |
+            dist/LeadFlow-Extractor.exe
+            dist/LeadFlow-Extractor-Windows-Portable.zip
           if-no-files-found: error
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/LeadFlow-Extractor.exe
+          files: |
+            dist/LeadFlow-Extractor.exe
+            dist/LeadFlow-Extractor-Windows-Portable.zip
           name: LeadFlow Release ${{ github.ref_name }}
           draft: false
           prerelease: false
           generate_release_notes: true
-

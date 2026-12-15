@@ -4,18 +4,15 @@ Provides Windows 11 Fluent & Material design dark styling for PyQt6.
 Features ultra-visible high-contrast input boxes, crisp indicators, and sleek buttons.
 """
 
-import sys
-from pathlib import Path
+from ..utils.config import get_resource_path
 
 
 def get_dark_theme_qss() -> str:
-    if getattr(sys, "frozen", False):
-        base_dir = Path(sys._MEIPASS)
-    else:
-        base_dir = Path(__file__).resolve().parent.parent.parent
+    check_path = get_resource_path("assets", "check.png")
+    radio_path = get_resource_path("assets", "radio_dot.png")
 
-    check_icon = (base_dir / "assets" / "check.png").as_posix()
-    radio_icon = (base_dir / "assets" / "radio_dot.png").as_posix()
+    check_image_rule = f'    image: url("{check_path.as_posix()}");' if check_path.exists() else ""
+    radio_image_rule = f'    image: url("{radio_path.as_posix()}");' if radio_path.exists() else ""
 
     return f"""
 /* Global Application Styles */
@@ -427,6 +424,66 @@ QPushButton#ClearBtn:hover {{
     color: #ffffff;
 }}
 
+/* Category Filter Pills */
+QPushButton#CategoryTabBtn {{
+    background-color: #161822;
+    color: #94a3b8;
+    border: 1px solid #2b3044;
+    border-radius: 14px;
+    padding: 5px 14px;
+    font-weight: 600;
+    font-size: 12px;
+    min-height: 20px;
+}}
+
+QPushButton#CategoryTabBtn:hover {{
+    background-color: #212536;
+    color: #f1f5f9;
+    border-color: #4f46e5;
+}}
+
+QPushButton#CategoryTabBtn:checked {{
+    background-color: #4f46e5;
+    color: #ffffff;
+    border: 1px solid #818cf8;
+}}
+
+/* Multi-Select 1-Click Vertical Preset Cards */
+QPushButton#VerticalPresetCard {{
+    background-color: #141827;
+    color: #e2e8f0;
+    border: 1.5px solid #2e3450;
+    border-radius: 8px;
+    padding: 8px 12px;
+    text-align: left;
+    font-weight: 600;
+    font-size: 12px;
+    min-height: 44px;
+}}
+
+QPushButton#VerticalPresetCard:hover {{
+    background-color: #1d2238;
+    border-color: #818cf8;
+    color: #ffffff;
+}}
+
+QPushButton#VerticalPresetCard:checked {{
+    background-color: #262262;
+    border: 2px solid #38bdf8;
+    color: #ffffff;
+}}
+
+/* Query Expansion Preview Banner */
+QLabel#ExpansionPreview {{
+    background-color: #0e1322;
+    border: 1px solid #2d3552;
+    border-radius: 6px;
+    padding: 7px 10px;
+    color: #38bdf8;
+    font-family: Consolas, "Segoe UI", monospace;
+    font-size: 11px;
+}}
+
 /* Target Section Title */
 QLabel#TargetSectionHeader {{
     color: #a5b4fc;
@@ -517,7 +574,7 @@ QCheckBox::indicator:hover {{
 QCheckBox::indicator:checked {{
     background-color: #4f46e5;
     border: 2px solid #818cf8;
-    image: url({check_icon});
+{check_image_rule}
 }}
 
 /* Radio Buttons - Clean & Distinct */
@@ -545,7 +602,7 @@ QRadioButton::indicator:hover {{
 QRadioButton::indicator:checked {{
     background-color: #4f46e5;
     border: 2px solid #818cf8;
-    image: url({radio_icon});
+{radio_image_rule}
 }}
 
 /* Group Boxes */
